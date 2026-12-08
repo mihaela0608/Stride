@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -107,7 +108,13 @@ public class AdaptivePlanServiceImpl implements AdaptivePlanService {
             week = trainingWeekRepository.save(week);
 
             workoutRepository.deleteAllByTrainingWeekAndStatusAndDateGreaterThanEqual(week, Status.ACTIVE, today);
-            workoutRepository.saveAll(buildWorkouts(week, profile, week.getTargetWeeklyDistance(), today));
+
+            Set<LocalDate> takenDates = workoutRepository.findAllByTrainingWeek(week).stream()
+                    .map(Workout::getDate)
+                    .collect(Collectors.toSet());
+
+            workoutRepository.saveAll(
+                    buildWorkouts(week, profile, week.getTargetWeeklyDistance(), today, takenDates));
         }
     }
 
@@ -277,7 +284,8 @@ public class AdaptivePlanServiceImpl implements AdaptivePlanService {
             TrainingWeek week,
             RunnerProfile profile,
             double weeklyVolume,
-            LocalDate today
+            LocalDate today,
+            Set<LocalDate> takenDates
     ) {
         LocalDate raceDate = week.getTrainingPlan().getGoal().getTargetDate();
         boolean raceWeek = week.getFocus() == Focus.RACE;
@@ -290,7 +298,7 @@ public class AdaptivePlanServiceImpl implements AdaptivePlanService {
         }
 
         int plannedRuns = dates.size();
-        dates.removeIf(date -> date.isBefore(today));
+        dates.removeIf(date -> date.isBefore(today) || takenDates.contains(date));
 
         if (dates.isEmpty()) {
             return new ArrayList<>();

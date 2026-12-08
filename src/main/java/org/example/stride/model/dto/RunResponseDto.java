@@ -11,6 +11,9 @@ import java.time.LocalDate;
 @Setter
 public class RunResponseDto {
     private long id;
+
+    private  long workoutId;
+
     private LocalDate date;
 
     private double distance;

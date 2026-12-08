@@ -10,6 +10,8 @@ import java.time.LocalDate;
 @Getter
 @Setter
 public class WorkoutsViewDto {
+    private long id;
+
     private LocalDate date;
 
     private Type type;
