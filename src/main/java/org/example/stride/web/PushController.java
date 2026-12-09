@@ -50,7 +50,7 @@ public class PushController {
     public ResponseEntity<Map<String, String>> test() {
         User user = currentUserService.getCurrentUser();
         int sent = pushService.sendToUser(user, "STRIDE reminders are on",
-                "You will get a message on days when a workout is planned.", "/dashboard.html");
+                "You will get a message on days when a workout is planned.", "/pages/dashboard.html");
 
         if (sent == 0) {
             return ResponseEntity.status(HttpStatus.CONFLICT)

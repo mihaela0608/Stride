@@ -1,6 +1,7 @@
 package org.example.stride.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.example.stride.model.dto.RunCreationDto;
 import org.example.stride.model.dto.RunResponseDto;
 import org.example.stride.model.dto.RunUpdateDto;
@@ -15,14 +16,14 @@ import org.example.stride.repository.WorkoutRepository;
 import org.example.stride.service.RunService;
 import org.example.stride.service.TrainingPlanService;
 import org.example.stride.service.session.CurrentUserService;
-import org.modelmapper.ModelMapper;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RunServiceImpl implements RunService {
@@ -30,64 +31,85 @@ public class RunServiceImpl implements RunService {
     private static final int LINK_WINDOW_DAYS = 3;
 
     private final RunRepository runRepository;
-    private final ModelMapper modelMapper;
     private final CurrentUserService currentUserService;
     private final WorkoutRepository workoutRepository;
     private final GoalRepository goalRepository;
     private final TrainingPlanService trainingPlanService;
+    private final TransactionTemplate tx;
+
 
     @Override
-    @Transactional
     public void addRun(RunCreationDto dto) {
         RunnerProfile profile = getRunnerProfile();
 
-        Run run = new Run();
-        applyFields(run, dto.getDate(), dto.getDistance(), dto.getDuration(), dto.getRunType(),
-                dto.getPerceivedEffort(), dto.getAverageHeartRate(), dto.getElevationGain(), dto.getNotes());
-        run.setRunnerProfile(profile);
-        linkWorkout(run, dto.getWorkoutId(), profile);
+        tx.executeWithoutResult(status -> {
+            Run run = new Run();
+            applyFields(run, dto.getDate(), dto.getDistance(), dto.getDuration(), dto.getRunType(),
+                    dto.getPerceivedEffort(), dto.getAverageHeartRate(), dto.getElevationGain(), dto.getNotes());
+            run.setRunnerProfile(profile);
+            linkWorkout(run, dto.getWorkoutId(), profile);
+            runRepository.save(run);
+        });
 
-        runRepository.save(run);
-        replanIfPossible(profile);
+        replanSafely(profile);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<RunResponseDto> getAll() {
-        return runRepository.findAllByRunnerProfile(getRunnerProfile()).stream().map(run -> {
-            RunResponseDto dto = new RunResponseDto();
-            modelMapper.map(run, dto);
-            dto.setWorkoutId(run.getWorkout() == null ? null : run.getWorkout().getId());
-            return dto;
-        }).toList();
+        return runRepository.findAllByRunnerProfile(getRunnerProfile()).stream()
+                .map(this::toDto)
+                .toList();
     }
 
     @Override
-    @Transactional
     public void updateRun(Long id, RunUpdateDto dto) {
         RunnerProfile profile = getRunnerProfile();
-        Run run = runRepository.findByIdAndRunnerProfile(id, profile)
-                .orElseThrow(() -> new IllegalArgumentException("You can't change other users' runs."));
 
+        tx.executeWithoutResult(status -> {
+            Run run = runRepository.findByIdAndRunnerProfile(id, profile)
+                    .orElseThrow(() -> new IllegalArgumentException("You can't change other users' runs."));
 
-        applyFields(run, dto.getDate(), dto.getDistance(), dto.getDuration(), dto.getRunType(),
-                dto.getPerceivedEffort(), dto.getAverageHeartRate(), dto.getElevationGain(), dto.getNotes());
-        linkWorkout(run, dto.getWorkoutId(), profile);
+            applyFields(run, dto.getDate(), dto.getDistance(), dto.getDuration(), dto.getRunType(),
+                    dto.getPerceivedEffort(), dto.getAverageHeartRate(), dto.getElevationGain(), dto.getNotes());
+            linkWorkout(run, dto.getWorkoutId(), profile);
+            runRepository.save(run);
+        });
 
-        runRepository.save(run);
-        replanIfPossible(profile);
+        replanSafely(profile);
     }
 
     @Override
-    @Transactional
     public void deleteRun(Long id) {
         RunnerProfile profile = getRunnerProfile();
-        Run run = runRepository.findByIdAndRunnerProfile(id, profile)
-                .orElseThrow(() -> new IllegalArgumentException("You can't delete other users' runs."));
 
-        releaseWorkout(run.getWorkout());
-        runRepository.delete(run);
-        replanIfPossible(profile);
+        tx.executeWithoutResult(status -> {
+            Run run = runRepository.findByIdAndRunnerProfile(id, profile)
+                    .orElseThrow(() -> new IllegalArgumentException("You can't delete other users' runs."));
+
+            releaseWorkout(run.getWorkout());
+            runRepository.delete(run);
+        });
+
+        replanSafely(profile);
+    }
+
+    private RunResponseDto toDto(Run run) {
+        RunResponseDto dto = new RunResponseDto();
+        dto.setId(run.getId());
+        dto.setDate(run.getDate());
+        // Only set when the run is linked. Works with both `Long` and `long` in the DTO (0 / null = no workout).
+        if (run.getWorkout() != null) {
+            dto.setWorkoutId(run.getWorkout().getId());
+        }
+        dto.setDistance(run.getDistance());
+        dto.setDuration(run.getDuration());
+        dto.setAveragePace(run.getAveragePace());
+        dto.setAverageHeartRate(run.getAverageHeartRate());
+        dto.setElevationGain(run.getElevationGain());
+        dto.setRunType(run.getRunType());
+        dto.setPerceivedEffort(run.getPerceivedEffort());
+        dto.setNotes(run.getNotes());
+        return dto;
     }
 
     private void applyFields(Run run, LocalDate date, double distance, int duration, Type type,
@@ -129,6 +151,16 @@ public class RunServiceImpl implements RunService {
             throw new IllegalArgumentException("This workout is already completed or no longer active.");
         }
 
+        boolean alreadyHasRun = runRepository.findAllByRunnerProfile(profile).stream()
+                .anyMatch(other -> other.getWorkout() != null
+                        && other.getWorkout().getId() == workout.getId()
+                        && other.getId() != run.getId());
+
+        if (alreadyHasRun) {
+            throw new IllegalArgumentException(
+                    "This workout already has a run. Log this one as an extra run instead.");
+        }
+
         if (Math.abs(ChronoUnit.DAYS.between(workout.getDate(), run.getDate())) > LINK_WINDOW_DAYS) {
             throw new IllegalArgumentException(
                     "The run must be within " + LINK_WINDOW_DAYS + " days of the planned workout.");
@@ -147,10 +179,30 @@ public class RunServiceImpl implements RunService {
         }
     }
 
-    private void replanIfPossible(RunnerProfile profile) {
-        if (goalRepository.existsByRunnerProfileAndStatus(profile, Status.ACTIVE)) {
+
+    private void replanSafely(RunnerProfile profile) {
+        try {
+            if (!goalRepository.existsByRunnerProfileAndStatus(profile, Status.ACTIVE)) {
+                return;
+            }
+
+            healLinkedWorkouts(profile);
             trainingPlanService.generateNewWeeks();
+        } catch (RuntimeException e) {
+            log.warn("The run was saved, but the plan could not be updated: {}", e.getMessage(), e);
         }
+    }
+
+
+    private void healLinkedWorkouts(RunnerProfile profile) {
+        tx.executeWithoutResult(status -> runRepository.findAllByRunnerProfile(profile).forEach(run -> {
+            Workout workout = run.getWorkout();
+
+            if (workout != null && workout.getStatus() == Status.ACTIVE) {
+                workout.setStatus(Status.COMPLETED);
+                workoutRepository.save(workout);
+            }
+        }));
     }
 
     private RunnerProfile getRunnerProfile() {

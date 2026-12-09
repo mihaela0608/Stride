@@ -51,7 +51,7 @@ public class WorkoutReminderScheduler {
             }
 
             String title = String.format(Locale.ROOT, "Today: %s, %.1f km", label(workout.getType()), workout.getDistance());
-            pushService.sendToUser(user, title, workout.getDescription(), "/dashboard.html");
+            pushService.sendToUser(user, title, workout.getDescription(), "/pages/dashboard.html");
         }
     }
 

@@ -1,6 +1,12 @@
+stride:
+  push:
+    public-key: BGc5CgNZoSR_KDQbCVZbOmNEK9R2Kf3SVn-Dn97Kv_tMXwJ1x1-oAaMkfDKO2sDwTQXqPjzBufFVr1BbK_3vf7c
+    private-key: 9xjQ8mCGAQj_-AXE7oe2KNuy7UiIQ2CJT5Nnlf0x30k
+
 spring:
   application:
     name: stride
+
 
 
   datasource:
