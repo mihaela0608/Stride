@@ -4,5 +4,6 @@ public enum Status {
     ACTIVE,
     COMPLETED,
     REPLACED,
+    INACTIVE,
     CANCELLED
 }

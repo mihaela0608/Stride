@@ -19,4 +19,6 @@ public interface GoalRepository extends JpaRepository<Goal, Long> {
     Optional<Goal> findByRunnerProfileAndStatus(RunnerProfile runnerProfile, Status status);
 
     List<Goal> findAllByRunnerProfile(RunnerProfile runnerProfile);
+
+    Optional<Goal> findFirstByRunnerProfileAndStatusOrderByCreatedAtDesc(RunnerProfile profile, Status status);
 }
